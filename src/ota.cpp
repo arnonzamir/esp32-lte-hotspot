@@ -80,11 +80,18 @@ static void doCheck() {
     tls.useBuiltinCACertBundle();
     HTTPClient http;
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-    http.setTimeout(15000);
-    if (!http.begin(tls, cfg.otaUrl)) { setResult("Bad update address."); return; }
-    code = http.GET();
-    if (code == 200) body = http.getString();
-    http.end();
+    http.setTimeout(30000);
+    for (int attempt = 0; attempt < 3; attempt++) {
+      if (!http.begin(tls, cfg.otaUrl)) { setResult("Bad update address."); return; }
+      code = http.GET();
+      if (code == 200) body = http.getString();
+      http.end();
+      if (code == 200) break;
+      char e[100] = "";
+      tls.lastError(e, sizeof e);
+      logf("ota: manifest attempt %d failed: %s %d, tls: %s, free %u KB", attempt + 1, HTTPClient::errorToString(code).c_str(), code, e, ESP.getFreeHeap() / 1024);
+      vTaskDelay(pdMS_TO_TICKS(10000));
+    }
   }
   if (code != 200) { setResult("Manifest download failed (" + HTTPClient::errorToString(code) + " " + String(code) + ")."); return; }
 

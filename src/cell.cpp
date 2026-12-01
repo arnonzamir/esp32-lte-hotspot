@@ -126,6 +126,7 @@ static bool modemPowerUp(bool forceCycle) {
   if (ok) {
     rawAt("ATE0", 500);
     rawAt("AT+CTZU=1", 500);   // take time zone/time from the network
+    rawAt("AT+CNMP=38", 1000); // LTE only: Israel has no 2G, and scanning it slows registration
     rawAt("AT+CMGF=1", 500);   // SMS text mode
     rawAt("AT+CSCS=\"GSM\"", 500);
     String r = rawAt("AT+CGSN", 1000);
@@ -341,7 +342,7 @@ static void cellTask(void *) {
     setState(CELL_SEARCHING);
     uint32_t t0 = millis(), lastSms = 0;
     bool registered = false;
-    while (!reconnectReq && !powerCycleReq && millis() - t0 < 180000) {
+    while (!reconnectReq && !powerCycleReq && millis() - t0 < 600000) {  // registration can take minutes; don't interrupt it
       refreshInfo();
       int reg = regState();
       if (reg == 1 || reg == 5) { registered = true; break; }

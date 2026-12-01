@@ -81,11 +81,16 @@ static void healthTask(void *) {
       uint32_t bad = (millis() - badSince) / 1000;
       bool booting = millis() - bootAt < 180000;  // give the first connection 3 minutes
       CellState cs = cellInfo().state;
-      bool fixable = cs != CELL_NO_SIM && cs != CELL_DENIED && !otaBusy;
+      // only step in once the modem is registered; while it searches, cell.cpp handles it (10 min, then power cycle)
+      bool fixable = (cs == CELL_CONNECTING || cs == CELL_ONLINE || cs == CELL_ERROR) && !otaBusy;
+      static uint32_t ladderSince = 0;  // how long it has been broken while the modem was registered
+      if (!fixable) ladderSince = 0;  // keep the step: escalation continues after re-registering
+      else if (!ladderSince) ladderSince = millis();
+      uint32_t ladder = ladderSince ? (millis() - ladderSince) / 1000 : 0;
       if (!booting && fixable) {
-        if (step < 1 && bad > 120) { step = 1; logf("health: offline 2 min -> reconnect"); cellRequestReconnect(); }
-        else if (step < 2 && bad > 300) { step = 2; logf("health: offline 5 min -> modem power cycle"); cellRequestPowerCycle(); }
-        else if (step < 3 && bad > 900) {
+        if (step < 1 && ladder > 120) { step = 1; logf("health: offline 2 min -> reconnect"); cellRequestReconnect(); }
+        else if (step < 2 && ladder > 300) { step = 2; logf("health: offline 5 min -> modem power cycle"); cellRequestPowerCycle(); }
+        else if (step < 3 && ladder > 900) {
           step = 3;
           if (healthReboots < 3) {
             healthReboots++;
@@ -94,7 +99,7 @@ static void healthTask(void *) {
             ESP.restart();
           }
           logf("health: offline 15 min, reboot limit reached; power-cycling modem every 30 min");
-        } else if (step >= 3 && bad > 900 + 1800 * (step - 2)) {
+        } else if (step >= 3 && ladder > 900 + 1800 * (step - 2)) {
           step++;
           cellRequestPowerCycle();
         }
