@@ -5,7 +5,7 @@
 //  * Safety: the bootloader keeps the previous firmware. A new firmware must reach the internet
 //    within 10 minutes of booting, otherwise it rolls back to the previous one automatically.
 #include <HTTPClient.h>
-#include <HTTPUpdate.h>
+#include <Update.h>
 #include <NetworkClientSecure.h>
 #include <esp_ota_ops.h>
 #include <time.h>
@@ -73,35 +73,54 @@ static void doCheck() {
   if (!cfg.otaUrl.length()) { setResult("No update address configured."); return; }
   if (!internetOk()) { setResult("Skipped: no internet."); return; }
 
-  NetworkClientSecure tls;
-  tls.useBuiltinCACertBundle();
-  HTTPClient http;
-  http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-  http.setTimeout(15000);
-  if (!http.begin(tls, cfg.otaUrl)) { setResult("Bad update address."); return; }
-  int code = http.GET();
-  String body = code == 200 ? http.getString() : "";
-  http.end();
-  if (code != 200) { setResult("Manifest download failed (HTTP " + String(code) + ")."); return; }
+  String body;
+  int code;
+  {  // manifest (its TLS session is freed before the download starts)
+    NetworkClientSecure tls;
+    tls.useBuiltinCACertBundle();
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setTimeout(15000);
+    if (!http.begin(tls, cfg.otaUrl)) { setResult("Bad update address."); return; }
+    code = http.GET();
+    if (code == 200) body = http.getString();
+    http.end();
+  }
+  if (code != 200) { setResult("Manifest download failed (" + HTTPClient::errorToString(code) + " " + String(code) + ")."); return; }
 
   String ver = jsonStr(body, "version"), url = jsonStr(body, "url");
   if (!ver.length() || !url.length()) { setResult("Manifest is missing version/url."); return; }
   if (verNum(ver) <= verNum(FW_VERSION)) { setResult("Up to date (" FW_VERSION ", latest " + ver + ")."); return; }
 
-  setResult("Installing " + ver + "...");
+  setResult("Installing " + ver + " (free memory " + String(ESP.getFreeHeap() / 1024) + " KB)...");
   otaBusy = true;
-  NetworkClientSecure tls2;
-  tls2.useBuiltinCACertBundle();
-  httpUpdate.rebootOnUpdate(false);
-  httpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-  t_httpUpdate_return r = httpUpdate.update(tls2, url);
-  if (r == HTTP_UPDATE_OK) {
+  String err;
+  {
+    NetworkClientSecure tls;
+    tls.useBuiltinCACertBundle();
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setTimeout(30000);
+    http.begin(tls, url);
+    code = http.GET();
+    if (code != 200) err = "download failed (" + HTTPClient::errorToString(code) + " " + String(code) + ")";
+    else {
+      int len = http.getSize();
+      if (!Update.begin(len > 0 ? len : UPDATE_SIZE_UNKNOWN)) err = Update.errorString();
+      else {
+        size_t written = Update.writeStream(*http.getStreamPtr());
+        if (!Update.end(true)) err = String(Update.errorString()) + " after " + String(written) + " bytes";
+      }
+    }
+    http.end();
+  }
+  if (!err.length()) {
     setResult("Installed " + ver + ", restarting.");
     delay(1000);
     ESP.restart();
   }
   otaBusy = false;
-  setResult("Update failed: " + httpUpdate.getLastErrorString());
+  setResult("Update failed: " + err);
 }
 
 static void otaTask(void *) {
