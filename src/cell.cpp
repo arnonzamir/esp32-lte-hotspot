@@ -171,14 +171,11 @@ static void syncClockFromNetwork() {
   t.tm_hour = v.substring(9, 11).toInt();
   t.tm_min = v.substring(12, 14).toInt();
   t.tm_sec = v.substring(15, 17).toInt();
-  int tzq = v.substring(17).toInt();  // signed quarter hours
   int yy = v.substring(0, 2).toInt();
-  if (yy < 24 || yy > 60) return;     // modem has no network time yet (it reports 70/01/01)
-  setenv("TZ", "UTC0", 1);
-  tzset();
-  time_t utc = mktime(&t) - tzq * 15 * 60;
-  setenv("TZ", TZ_ISRAEL, 1);
-  tzset();
+  if (yy < 24 || yy > 60) return;  // modem has no network time yet (it reports 70/01/01)
+  // with AT+CTZU=1 the modem clock is local time; interpret it in the Israel time zone
+  t.tm_isdst = -1;
+  time_t utc = mktime(&t);
   struct timeval tv = {utc, 0};
   settimeofday(&tv, nullptr);
   logf("time set from cellular network");
@@ -349,6 +346,7 @@ static void cellTask(void *) {
       int reg = regState();
       if (reg == 1 || reg == 5) { registered = true; break; }
       setState(reg == 3 ? CELL_DENIED : CELL_SEARCHING);
+      if ((millis() - t0) % 30000 < 3500) logf("cell: searching... reg=%d signal=%d/31 %s", reg, info.csq, info.tech);
       if (millis() - lastSms > 20000) { pollSms(); flushOutbox(); lastSms = millis(); }
       vTaskDelay(pdMS_TO_TICKS(3000));
     }

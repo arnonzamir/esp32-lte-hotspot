@@ -130,7 +130,8 @@ static void otaTask(void *) {
         due = true;
       }
     }
-    if (checkReq || due) {
+    if (due) checkReq = true;          // a requested/nightly check waits until there is internet
+    if (checkReq && internetOk()) {
       checkReq = false;
       lastCheck = millis();
       doCheck();
